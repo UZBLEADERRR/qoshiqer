@@ -434,10 +434,131 @@ def get_generated_audio(filename: str):
     return FileResponse(path, media_type=media, filename=filename)
 
 
-@app.get("/api/training/status")
-def training_status():
-    return {
-        "available": False,
-        "jobs": [],
-        "reason": "ACE-Step inference ulanishi alohida. LoRA training uchun rasmiy trainer, dataset converter va M1 xotira testi keyingi bosqichda ulanadi.",
+TRAINING_OUTPUT_DIR = ROOT / "data" / "models"
+TRAINING_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+ACTIVE_TRAINING: dict[str, dict] = {}
+
+
+class TrainingRequest(BaseModel):
+    tensor_dir: str = Field(min_length=1, max_length=2000)
+    adapter_name: str = Field(default="qoshiqer-style", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    epochs: int = Field(default=100, ge=1, le=2000)
+    rank: int = Field(default=64, ge=1, le=256)
+    alpha: int = Field(default=128, ge=1, le=512)
+    learning_rate: float = Field(default=0.0001, gt=0, le=0.01)
+    batch_size: int = Field(default=1, ge=1, le=8)
+    gradient_accumulation: int = Field(default=4, ge=1, le=32)
+    save_every_n_epochs: int = Field(default=5, ge=1, le=100)
+
+
+def safe_training_path(raw: str) -> Path:
+    path = Path(raw).expanduser().resolve()
+    # ACE-Step and this engine must share the same local filesystem.
+    if not path.is_dir():
+        raise HTTPException(400, "Tensor papkasi ACE-Step ishlayotgan MacBook'da mavjud bo‘lishi kerak.")
+    if not any(path.glob("*.pt")):
+        raise HTTPException(400, "Tensor papkasida .pt fayllar topilmadi. Raw audio papkasi trening uchun yetarli emas.")
+    return path
+
+
+@app.post("/api/training/start")
+async def start_training(body: TrainingRequest):
+    if ACTIVE_TRAINING.get("running"):
+        raise HTTPException(409, "Boshqa training jarayoni allaqachon ishlayapti.")
+    tensor_dir = safe_training_path(body.tensor_dir)
+    output_dir = (TRAINING_OUTPUT_DIR / body.adapter_name).resolve()
+    if TRAINING_OUTPUT_DIR.resolve() not in output_dir.parents:
+        raise HTTPException(400, "Noto‘g‘ri model nomi.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "tensor_dir": str(tensor_dir),
+        "lora_output_dir": str(output_dir),
+        "lora_rank": body.rank,
+        "lora_alpha": body.alpha,
+        "learning_rate": body.learning_rate,
+        "train_epochs": body.epochs,
+        "train_batch_size": body.batch_size,
+        "gradient_accumulation": body.gradient_accumulation,
+        "save_every_n_epochs": body.save_every_n_epochs,
+        "gradient_checkpointing": True,
+        "training_seed": 42,
     }
+    try:
+        async with httpx.AsyncClient(timeout=60, headers=ace_headers()) as client:
+            response = await client.post(f"{ACE_STEP_URL}/v1/training/start", json=payload)
+            response.raise_for_status()
+            data = unwrap(response.json())
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"ACE-Step training API: {exc.response.text[:700]}")
+    except httpx.HTTPError as exc:
+        raise HTTPException(503, f"ACE-Step training API bilan aloqa yo‘q: {exc}")
+    ACTIVE_TRAINING.update({
+        "running": True,
+        "adapter_name": body.adapter_name,
+        "tensor_dir": str(tensor_dir),
+        "output_dir": str(output_dir),
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "request": body.model_dump(),
+        "start_response": data,
+    })
+    return {"started": True, "adapter_name": body.adapter_name, "output_dir": str(output_dir), "engine": data}
+
+
+@app.get("/api/training/status")
+async def training_status():
+    try:
+        payload = unwrap(await ace_get("/v1/training/status"))
+        return {"available": True, "engine": payload, "local": ACTIVE_TRAINING}
+    except (httpx.HTTPError, ValueError, HTTPException) as exc:
+        return {"available": False, "engine": None, "local": ACTIVE_TRAINING, "reason": str(exc)}
+
+
+@app.post("/api/training/stop")
+async def stop_training():
+    try:
+        async with httpx.AsyncClient(timeout=30, headers=ace_headers()) as client:
+            response = await client.post(f"{ACE_STEP_URL}/v1/training/stop")
+            response.raise_for_status()
+            data = unwrap(response.json())
+        ACTIVE_TRAINING["running"] = False
+        return {"stopped": True, "engine": data}
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"Trainingni to‘xtatib bo‘lmadi: {exc}")
+
+
+@app.get("/api/training/models")
+def list_trained_models():
+    models = []
+    for folder in sorted(TRAINING_OUTPUT_DIR.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        if folder.is_dir():
+            files = [p.name for p in folder.rglob("*") if p.is_file()]
+            if files:
+                models.append({"name": folder.name, "path": str(folder), "files": files})
+    return {"items": models}
+
+
+@app.get("/api/training/export/{adapter_name}")
+def export_trained_model(adapter_name: str):
+    import zipfile
+    if not adapter_name or not all(c.isalnum() or c in "_-" for c in adapter_name):
+        raise HTTPException(400, "Noto‘g‘ri adapter nomi.")
+    folder = (TRAINING_OUTPUT_DIR / adapter_name).resolve()
+    if TRAINING_OUTPUT_DIR.resolve() not in folder.parents or not folder.is_dir():
+        raise HTTPException(404, "Model topilmadi.")
+    weights = list(folder.rglob("*.safetensors"))
+    if not weights:
+        raise HTTPException(409, "Model adapter .safetensors fayli hali yaratilmagan.")
+    archive = GENERATED_DIR / f"{adapter_name}-adapter.zip"
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in folder.rglob("*"):
+            if path.is_file():
+                zf.write(path, path.relative_to(folder))
+        manifest = {
+            "name": adapter_name,
+            "adapter_type": "LoRA",
+            "base_model": "ACE-Step 1.5",
+            "requires_matching_base_model": True,
+            "exported_at": datetime.now(timezone.utc).isoformat(),
+        }
+        zf.writestr("qoshiqer_model_manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+    return FileResponse(archive, media_type="application/zip", filename=archive.name)
