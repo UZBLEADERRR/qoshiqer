@@ -72,3 +72,12 @@ LoRA fine-tuning is not enabled. Dataset upload currently stores audio and lyric
 ## Data and security
 
 Both local services bind to `127.0.0.1` and are intended for use from the same Mac. Do not expose either API publicly or through an unauthenticated tunnel. Dataset audio, lyrics, and generated files are stored under `local_engine/data`.
+
+
+## 5. Bulk YouTube link queue (rights-cleared content only)
+
+Open AI Model Lab and paste up to 500 YouTube URLs, one per line. Confirm that you own the videos or have explicit rights to download/use their audio and lyrics for model training. The local engine stores each video ID in a queue.
+
+**Important:** A YouTube URL alone does not grant permission to download its audio or captions. This implementation does not scrape or download YouTube media. For videos you own or are authorized to use, obtain the audio and subtitle files through an authorized route (for example, your own YouTube Studio/Google Takeout export), then select the queued video and attach its audio plus SRT, VTT, or TXT subtitle. The engine strips subtitle timestamps and saves the paired audio/lyrics as a local dataset item.
+
+The batch link queue and authorized asset pairing are implemented. Automatic YouTube media/caption downloading, transcription (STT), dataset tensor preprocessing, and LoRA training are not implemented by this importer.
