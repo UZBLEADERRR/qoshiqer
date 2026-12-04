@@ -148,12 +148,19 @@ async def models():
     try:
         health_payload = unwrap(await ace_get("/health"))
         models_payload = unwrap(await ace_get("/v1/models"))
+        # ACE-Step versions may return either a list or an object from /v1/models.
+        model_items = models_payload if isinstance(models_payload, list) else models_payload.get("models", [])
         return {
             "installed": True,
             "online": health_payload.get("status") == "ok",
-            "items": models_payload.get("models", []),
-            "default_model": models_payload.get("default_model"),
+            "items": model_items,
+            "default_model": health_payload.get("loaded_model") or (
+                models_payload.get("default_model") if isinstance(models_payload, dict) else None
+            ),
+            "models_initialized": bool(health_payload.get("models_initialized")),
+            "llm_initialized": bool(health_payload.get("llm_initialized")),
             "engine": health_payload.get("service", "ACE-Step API"),
+            "note": "Model weights lazy-load on the first generation request." if not health_payload.get("models_initialized") else None,
         }
     except (httpx.HTTPError, ValueError, HTTPException) as exc:
         return {
@@ -161,10 +168,11 @@ async def models():
             "online": False,
             "items": [],
             "default_model": None,
+            "models_initialized": False,
+            "llm_initialized": False,
             "note": "ACE-Step API 127.0.0.1:8001 manzilida ishga tushmagan.",
             "detail": str(exc),
         }
-
 
 @app.post("/api/music/generate")
 async def generate_music(body: GenerateRequest):
