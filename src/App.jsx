@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ModelLab from "./ModelLab.jsx";
 
 const genres = ["Pop", "Rap", "R&B", "Rock", "Trap", "Indie", "Acoustic", "Jazz"];
 const moods = ["Qayg‘uli", "Romantik", "Motivatsion", "Quvnoq", "Sokin", "G‘azabli", "Nostaljik"];
@@ -31,6 +32,7 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [modelLabOpen, setModelLabOpen] = useState(false);
 
   async function generate() {
     if (topic.trim().length < 3 || loading) return;
@@ -67,7 +69,7 @@ export default function App() {
           <span className="brand-mark"><Icon name="music" size={20} /></span>
           <span>qoshiqer<span className="brand-dot">.</span></span>
         </a>
-        <div className="topbar-right"><span className="status-dot" /> AI SONGWRITER <span className="version">BETA</span></div>
+        <div className="topbar-right"><button className="model-lab-trigger" onClick={() => setModelLabOpen(true)}>✳ AI MODEL LAB</button><span className="status-dot" /> AI SONGWRITER <span className="version">BETA</span></div>
       </header>
 
       <section className="hero">
@@ -120,7 +122,8 @@ export default function App() {
           <div className="voice-teaser"><div className="voice-icon"><Icon name="music" size={17} /></div><div><strong>Voice Studio</strong><span>O‘z ovozingizda qo‘shiq yaratish — keyingi bosqichda.</span></div><span className="coming-soon">COMING SOON</span></div>
         </div>
       </section>
-      <footer className="footer"><span>© 2026 QOSHIQER</span><span>MADE FOR MUSIC CREATORS</span></footer>
+      <footer className="footer"><span>© 2026 QOSHIQER</span><span>LOCAL AI MODEL LAB</span></footer>
+      <ModelLab open={modelLabOpen} onClose={() => setModelLabOpen(false)} />
     </main>
   );
 }
