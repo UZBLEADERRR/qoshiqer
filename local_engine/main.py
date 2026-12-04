@@ -17,10 +17,13 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data" / "datasets"
 GENERATED_DIR = ROOT / "data" / "generated"
+YOUTUBE_DIR = ROOT / "data" / "youtube_queue"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+YOUTUBE_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED = {".wav", ".mp3", ".flac", ".m4a", ".ogg"}
+SUBTITLE_ALLOWED = {".srt", ".vtt", ".txt"}
 MAX_AUDIO_BYTES = 100 * 1024 * 1024
 ACE_STEP_URL = os.getenv("ACESTEP_API_URL", "http://127.0.0.1:8001").rstrip("/")
 ACE_STEP_KEY = os.getenv("ACESTEP_API_KEY", "")
@@ -173,6 +176,150 @@ async def models():
             "note": "ACE-Step API 127.0.0.1:8001 manzilida ishga tushmagan.",
             "detail": str(exc),
         }
+
+def youtube_video_id(url: str) -> str | None:
+    from urllib.parse import parse_qs, urlparse
+    parsed = urlparse(url.strip())
+    host = (parsed.hostname or "").lower()
+    if host in {"youtu.be"}:
+        candidate = parsed.path.strip("/").split("/")[0]
+    elif host == "youtube.com" or host.endswith(".youtube.com") or host == "www.youtube-nocookie.com":
+        if parsed.path == "/watch":
+            candidate = parse_qs(parsed.query).get("v", [""])[0]
+        else:
+            parts = [part for part in parsed.path.split("/") if part]
+            candidate = parts[1] if len(parts) > 1 and parts[0] in {"shorts", "embed", "live"} else ""
+    else:
+        return None
+    return candidate if len(candidate) == 11 and candidate.replace("-", "").replace("_", "").isalnum() else None
+
+
+def read_subtitle_text(content: str, suffix: str) -> str:
+    import re
+    text = content.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    if suffix == ".vtt":
+        text = re.sub(r"^WEBVTT.*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\\s*\\d+\\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\\s*(?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3}\\s+-->.*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = re.sub(r"\\{\\\\an\\d+\\}", "", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(("NOTE", "STYLE", "Kind:", "Language:"))]
+    return "\\n".join(lines).strip()
+
+
+@app.get("/api/youtube/queue")
+def youtube_queue():
+    items = []
+    for manifest in sorted(YOUTUBE_DIR.glob("*/manifest.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        try:
+            items.append(json.loads(manifest.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            continue
+    return {"items": items}
+
+
+@app.post("/api/youtube/queue")
+async def create_youtube_queue(payload: dict):
+    urls = payload.get("urls", [])
+    if not isinstance(urls, list) or not urls:
+        raise HTTPException(400, "YouTube linklar ro‘yxati bo‘sh.")
+    if len(urls) > 500:
+        raise HTTPException(400, "Bir batch uchun eng ko‘pi 500 ta link yuboring.")
+    if payload.get("rights_confirmed") is not True:
+        raise HTTPException(400, "Faqat o‘zingizga tegishli yoki yuklash va model treningida ishlatishga ruxsatingiz bor kontentni qo‘shing.")
+    items, seen = [], set()
+    for raw in urls:
+        if not isinstance(raw, str):
+            continue
+        video_id = youtube_video_id(raw)
+        if not video_id or video_id in seen:
+            continue
+        seen.add(video_id)
+        folder = YOUTUBE_DIR / video_id
+        folder.mkdir(parents=True, exist_ok=True)
+        manifest_path = folder / "manifest.json"
+        if manifest_path.exists():
+            item = json.loads(manifest_path.read_text(encoding="utf-8"))
+        else:
+            item = {
+                "video_id": video_id,
+                "url": f"https://www.youtube.com/watch?v={video_id}",
+                "status": "awaiting_authorized_audio_and_subtitles",
+                "audio_attached": False,
+                "lyrics_attached": False,
+                "dataset_id": None,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            manifest_path.write_text(json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
+        items.append(item)
+    if not items:
+        raise HTTPException(400, "Yaroqli YouTube link topilmadi. YouTube video URL kiriting.")
+    return {"items": items, "count": len(items), "note": "Linklar navbatga qo‘shildi. YouTube’dan audio/subtitle avtomatik ko‘chirilmadi; o‘zingizga tegishli yoki foydalanishga ruxsatli audio va subtitle fayllarini biriktiring."}
+
+
+@app.post("/api/youtube/items/{video_id}/assets")
+async def attach_youtube_assets(
+    video_id: str,
+    audio: UploadFile = File(...),
+    subtitle: UploadFile = File(...),
+):
+    folder = YOUTUBE_DIR / video_id
+    manifest_path = folder / "manifest.json"
+    if not manifest_path.is_file():
+        raise HTTPException(404, "Bu video navbatda topilmadi.")
+    audio_suffix = Path(audio.filename or "").suffix.lower()
+    subtitle_suffix = Path(subtitle.filename or "").suffix.lower()
+    if audio_suffix not in ALLOWED:
+        raise HTTPException(400, "Audio WAV, MP3, FLAC, M4A yoki OGG bo‘lishi kerak.")
+    if subtitle_suffix not in SUBTITLE_ALLOWED:
+        raise HTTPException(400, "Subtitle SRT, VTT yoki TXT bo‘lishi kerak.")
+    audio_bytes = await audio.read(MAX_AUDIO_BYTES + 1)
+    subtitle_bytes = await subtitle.read(2 * 1024 * 1024 + 1)
+    if not audio_bytes or len(audio_bytes) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio bo‘sh yoki 100 MB limitdan katta.")
+    if not subtitle_bytes or len(subtitle_bytes) > 2 * 1024 * 1024:
+        raise HTTPException(413, "Subtitle bo‘sh yoki 2 MB limitdan katta.")
+    try:
+        subtitle_text = read_subtitle_text(subtitle_bytes.decode("utf-8-sig"), subtitle_suffix)
+    except UnicodeDecodeError:
+        raise HTTPException(400, "Subtitle UTF-8 formatida bo‘lishi kerak.")
+    if len(subtitle_text) < 10:
+        raise HTTPException(400, "Subtitle ichidan yetarli lyrics matni topilmadi.")
+    item = json.loads(manifest_path.read_text(encoding="utf-8"))
+    audio_name = f"audio{audio_suffix}"
+    (folder / audio_name).write_bytes(audio_bytes)
+    (folder / "lyrics.txt").write_text(subtitle_text, encoding="utf-8")
+    item.update({
+        "status": "dataset_ready",
+        "audio_attached": True,
+        "lyrics_attached": True,
+        "audio_filename": audio.filename,
+        "subtitle_filename": subtitle.filename,
+        "audio_bytes": len(audio_bytes),
+        "lyrics_characters": len(subtitle_text),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    })
+    dataset_id = video_id
+    dataset_folder = DATA_DIR / dataset_id
+    dataset_folder.mkdir(parents=True, exist_ok=True)
+    (dataset_folder / audio_name).write_bytes(audio_bytes)
+    (dataset_folder / "lyrics.txt").write_text(subtitle_text, encoding="utf-8")
+    dataset = {
+        "id": dataset_id,
+        "name": f"YouTube {video_id}",
+        "source_url": item["url"],
+        "audio_filename": audio.filename,
+        "audio_path": audio_name,
+        "lyrics_path": "lyrics.txt",
+        "bytes": len(audio_bytes),
+        "created_at": item["created_at"],
+        "import_method": "authorized_youtube_assets",
+    }
+    (dataset_folder / "manifest.json").write_text(json.dumps(dataset, ensure_ascii=False, indent=2), encoding="utf-8")
+    item["dataset_id"] = dataset_id
+    manifest_path.write_text(json.dumps(item, ensure_ascii=False, indent=2), encoding="utf-8")
+    return {"item": item, "dataset": dataset, "lyrics_preview": subtitle_text[:500]}
+
 
 @app.post("/api/music/generate")
 async def generate_music(body: GenerateRequest):
