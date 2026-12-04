@@ -5,3 +5,4 @@ dist/
 local_engine/.venv/
 local_engine/__pycache__/
 local_engine/data/
+/local_engine/vendor/
