@@ -13,3 +13,14 @@
 .ql-audio-result audio{width:100%}
 .ql-audio-result a{color:#a6e8c4;font-size:11px}
 @media(max-width:650px){.ql-generate-options{grid-template-columns:1fr}}
+
+.ql-youtube{margin-top:14px}
+.ql-youtube>form{margin-top:8px}
+.ql-youtube label{display:block;margin-top:12px;font-size:10px;color:#aaa6b2}
+.ql-youtube textarea,.ql-youtube select{display:block;width:100%;margin-top:6px;background:#0c0c10;border:1px solid #34313c;border-radius:8px;padding:10px;color:#f4f2f7;font:12px 'DM Sans',sans-serif}
+.ql-youtube-note{margin-top:12px;padding:12px;background:#292218;border:1px solid #5b472b;border-radius:8px;color:#e6c68e;font-size:10px;line-height:1.6}
+.ql-youtube-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:12px}
+.ql-youtube-item{display:flex;justify-content:space-between;gap:6px;align-items:center;background:#111015;border:1px solid #35313e;border-radius:7px;padding:9px;color:#aaa6b2;font-size:9px;text-align:left}
+.ql-youtube-item.selected{border-color:#a78bfa;color:#e4d9ff}
+.ql-youtube-item b{font-size:8px;color:#8cceaa}
+@media(max-width:650px){.ql-youtube-list{grid-template-columns:1fr}}
