@@ -508,6 +508,9 @@ async def start_training(body: TrainingRequest):
 async def training_status():
     try:
         payload = unwrap(await ace_get("/v1/training/status"))
+        if isinstance(payload, dict) and payload.get("is_training") is False:
+            ACTIVE_TRAINING["running"] = False
+            ACTIVE_TRAINING["last_status"] = payload
         return {"available": True, "engine": payload, "local": ACTIVE_TRAINING}
     except (httpx.HTTPError, ValueError, HTTPException) as exc:
         return {"available": False, "engine": None, "local": ACTIVE_TRAINING, "reason": str(exc)}
