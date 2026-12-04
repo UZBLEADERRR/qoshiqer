@@ -30,6 +30,12 @@ export default function ModelLab({ open, onClose }) {
   const [taskStatus, setTaskStatus] = useState("");
   const [audioUrl, setAudioUrl] = useState("");
   const [generationError, setGenerationError] = useState("");
+  const [tensorDir, setTensorDir] = useState("");
+  const [adapterName, setAdapterName] = useState("qoshiqer-uzbek-style");
+  const [trainingEpochs, setTrainingEpochs] = useState(100);
+  const [trainingInfo, setTrainingInfo] = useState(null);
+  const [trainedModels, setTrainedModels] = useState([]);
+  const [trainingBusy, setTrainingBusy] = useState(false);
   const base = useMemo(() => apiUrl.trim().replace(/\/$/, ""), [apiUrl]);
 
   async function request(path, options = {}) {
@@ -72,6 +78,16 @@ export default function ModelLab({ open, onClose }) {
       }
       if (dResult.status === "rejected") {
         setError("Local API health ishladi, ammo dataset ro‘yxatini olishda xatolik: " + dResult.reason.message);
+      }
+      try {
+        const [training, trained] = await Promise.all([
+          request("/api/training/status"),
+          request("/api/training/models"),
+        ]);
+        setTrainingInfo(training);
+        setTrainedModels(trained.items || []);
+      } catch (trainingError) {
+        setTrainingInfo({ available: false, reason: trainingError.message });
       }
     } catch (e) {
       setHealth(null); setModelReady(false);
@@ -142,6 +158,33 @@ export default function ModelLab({ open, onClose }) {
       setNotice("Audio va subtitle juftlandi, dataset MacBook'ga saqlandi.");
     } catch (e) { setError(e.message || "Video materiallari biriktirilmadi."); }
     finally { setBusy(false); }
+  }
+
+  async function startTraining(e) {
+    e.preventDefault();
+    if (!tensorDir.trim()) { setError("ACE-Step tensor papkasining to‘liq manzilini kiriting."); return; }
+    setTrainingBusy(true); setError(""); setNotice("");
+    try {
+      const result = await request("/api/training/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tensor_dir: tensorDir, adapter_name: adapterName, epochs: Number(trainingEpochs), rank: 64, alpha: 128, learning_rate: 0.0001, batch_size: 1, gradient_accumulation: 4, save_every_n_epochs: 5 }),
+      });
+      setNotice("ACE-Step LoRA training boshlandi: " + result.adapter_name);
+      const status = await request("/api/training/status");
+      setTrainingInfo(status);
+    } catch (e) { setError(e.message || "Training boshlanmadi."); }
+    finally { setTrainingBusy(false); }
+  }
+
+  async function stopTraining() {
+    setTrainingBusy(true);
+    try {
+      await request("/api/training/stop", { method: "POST" });
+      setNotice("Trainingni to‘xtatish so‘rovi yuborildi.");
+      setTrainingInfo(await request("/api/training/status"));
+    } catch (e) { setError(e.message || "Training to‘xtatilmadi."); }
+    finally { setTrainingBusy(false); }
   }
 
   async function generateMusic(e) {
@@ -232,7 +275,17 @@ export default function ModelLab({ open, onClose }) {
             <div className="ql-model-row"><span>Music model</span><b>ACE-Step 1.5</b></div>
             <div className="ql-model-row"><span>Backend</span><b>Apple Silicon · MLX</b></div>
             <div className="ql-model-row"><span>Available models</span><b>{models.length || "—"}</b></div>
-            <div className="ql-warning">{modelReady ? "Musiqa engine tayyor. Kichik test generatsiyasidan boshlang." : "ACE-Step API offline. MacBook terminalida setup va launch skriptlarini bajaring."} LoRA training hozircha ulanmagan.</div>
+            <div className="ql-warning">{modelReady ? "Musiqa engine ulandi." : "ACE-Step API offline. MacBook terminalida setup va launch skriptlarini bajaring."} Training uchun avval ACE-Step rasmiy preprocessing jarayonida .pt tensorlar tayyorlangan bo‘lishi kerak.</div>
+            <form onSubmit={startTraining}>
+              <label>Preprocessed tensor papkasi (MacBook yo‘li)<input value={tensorDir} onChange={(e) => setTensorDir(e.target.value)} placeholder="/Users/you/ACE-Step-1.5/my_tensors" /></label>
+              <label>Model nomi<input value={adapterName} onChange={(e) => setAdapterName(e.target.value)} pattern="[a-zA-Z0-9_-]+" required /></label>
+              <label>Epochs<input type="number" min="1" max="2000" value={trainingEpochs} onChange={(e) => setTrainingEpochs(e.target.value)} /></label>
+              <button className="ql-primary" disabled={!modelReady || trainingBusy || !tensorDir.trim()}>LoRA training boshlash</button>
+              <button type="button" className="ql-secondary" onClick={stopTraining} disabled={trainingBusy}>Trainingni to‘xtatish</button>
+            </form>
+            <div className="ql-model-row"><span>Training API</span><b>{trainingInfo?.available ? "Connected" : "Tekshirilmagan"}</b></div>
+            {trainingInfo?.reason && <small>{trainingInfo.reason}</small>}
+            <div className="ql-trained-list">{trainedModels.map((model) => <div className="ql-model-row" key={model.name}><span>{model.name}</span><a href={base + "/api/training/export/" + encodeURIComponent(model.name)} target="_blank" rel="noreferrer">ZIP eksport</a></div>)}</div>
             <button className="ql-secondary" onClick={() => window.open("https://github.com/UZBLEADERRR/qoshiqer/tree/local-ai-model-lab/local_engine", "_blank", "noopener,noreferrer")}>Local engine qo‘llanmasi</button>
           </div>
         </div>
