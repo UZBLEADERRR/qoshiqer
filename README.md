@@ -97,3 +97,21 @@ Only SHA-256 hashes of developer API keys are stored. Keys are shown in plaintex
 ## Singing engine
 
 Do not treat ordinary TTS as singing synthesis. The voice service must support singing voice synthesis or singing voice conversion and be evaluated specifically on Uzbek lyrics. Keep it as a separate service so GPU/runtime requirements can be scaled independently. Verify model license and commercial redistribution rights before production use.
+
+
+## Run the local AI Model Lab on your Mac
+
+Railway can host the Qoshiqer web UI while the local engine runs on the same Mac that opens the UI. No GPU server is required for the local dataset workflow.
+
+```bash
+cd local_engine
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install torch torchvision torchaudio
+uvicorn main:app --host 127.0.0.1 --port 8765
+```
+
+Open Qoshiqer in a browser on that Mac, choose **AI Model Lab**, and connect to `http://127.0.0.1:8765`. The local engine detects Apple MPS and stores uploaded audio/lyrics pairs on the Mac.
+
+**Current scope:** local API health check and dataset storage are implemented. Actual music generation and LoRA training are not connected yet; ACE-Step compatibility and memory use must be benchmarked on the M1 16 GB before enabling them. See [local_engine/README.md](local_engine/README.md).
