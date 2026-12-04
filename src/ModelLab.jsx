@@ -214,6 +214,26 @@ export default function ModelLab({ open, onClose }) {
   }
 
   useEffect(() => {
+    if (!open || !health) return undefined;
+    let active = true;
+    const refreshTrainingState = async () => {
+      try {
+        const [status, modelsResult] = await Promise.all([
+          request("/api/training/status"),
+          request("/api/training/models"),
+        ]);
+        if (active) {
+          setTrainingInfo(status);
+          setTrainedModels(modelsResult.items || []);
+        }
+      } catch {}
+    };
+    refreshTrainingState();
+    const timer = setInterval(refreshTrainingState, 7000);
+    return () => { active = false; clearInterval(timer); };
+  }, [open, health, base]);
+
+  useEffect(() => {
     if (!taskId || taskStatus === "succeeded" || taskStatus === "failed") return undefined;
     let active = true;
     let checking = false;
