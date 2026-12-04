@@ -27,9 +27,18 @@ export default function ModelLab({ open, onClose }) {
   const base = useMemo(() => apiUrl.trim().replace(/\/$/, ""), [apiUrl]);
 
   async function request(path, options = {}) {
-    const response = await fetch(base + path, options);
+    let response;
+    try {
+      response = await fetch(base + path, options);
+    } catch (cause) {
+      const error = new Error(
+        "Brauzer MacBook Local API'ga ulanishni blokladi. Chrome'da Railway sayti uchun Site settings → Local network access → Allow ni yoqing. So‘ng qayta tekshiring."
+      );
+      error.cause = cause;
+      throw error;
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.detail || data.error || "Local API so‘rovi bajarilmadi.");
+    if (!response.ok) throw new Error(data.detail || data.error || `Local API HTTP ${response.status}`);
     return data;
   }
 
@@ -37,19 +46,29 @@ export default function ModelLab({ open, onClose }) {
     setBusy(true); setError(""); setNotice("");
     try {
       localStorage.setItem("qoshiqer-local-api", base);
-      const [h, d, m] = await Promise.all([
-        request("/api/health"),
+      const h = await request("/api/health");
+      setHealth(h);
+      const [dResult, mResult] = await Promise.allSettled([
         request("/api/datasets"),
         request("/api/models"),
       ]);
-      setHealth(h);
-      setDatasets(d.items || []);
-      setModels(m.items || []);
-      setModelReady(Boolean(m.online && m.installed));
-      if (m.default_model) setSelectedModel(m.default_model);
-      setNotice(m.online ? "MacBook va ACE-Step musiqa engine ulandi." : "MacBook ulandi. ACE-Step hali ishga tushmagan.");
+      if (dResult.status === "fulfilled") setDatasets(dResult.value.items || []);
+      if (mResult.status === "fulfilled") {
+        const m = mResult.value;
+        setModels(m.items || []);
+        setModelReady(Boolean(m.online && m.installed));
+        if (m.default_model) setSelectedModel(m.default_model);
+        setNotice(m.online ? "MacBook va ACE-Step musiqa engine ulandi." : "MacBook ulandi. ACE-Step hali ishga tushmagan.");
+      } else {
+        setModelReady(false);
+        setNotice("MacBook Local API ulandi. ACE-Step holatini olishda xatolik: " + mResult.reason.message);
+      }
+      if (dResult.status === "rejected") {
+        setError("Local API health ishladi, ammo dataset ro‘yxatini olishda xatolik: " + dResult.reason.message);
+      }
     } catch (e) {
-      setHealth(null); setModelReady(false); setError(e.message || "Local API topilmadi.");
+      setHealth(null); setModelReady(false);
+      setError(e.message || "Local API topilmadi.");
     } finally { setBusy(false); }
   }
 
