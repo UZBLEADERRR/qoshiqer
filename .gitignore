@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+.DS_Store
+local_engine/.venv/
+local_engine/__pycache__/
+local_engine/data/
