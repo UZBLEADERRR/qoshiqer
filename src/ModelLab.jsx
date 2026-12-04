@@ -15,6 +15,12 @@ export default function ModelLab({ open, onClose }) {
   const [datasetName, setDatasetName] = useState("");
   const [audio, setAudio] = useState(null);
   const [lyrics, setLyrics] = useState("");
+  const [youtubeLinks, setYoutubeLinks] = useState("");
+  const [youtubeItems, setYoutubeItems] = useState([]);
+  const [selectedVideoId, setSelectedVideoId] = useState("");
+  const [youtubeAudio, setYoutubeAudio] = useState(null);
+  const [youtubeSubtitle, setYoutubeSubtitle] = useState(null);
+  const [rightsConfirmed, setRightsConfirmed] = useState(false);
   const [musicPrompt, setMusicPrompt] = useState("Emotional Uzbek pop rap, expressive male vocal, modern piano, deep bass, cinematic strings, polished studio production");
   const [musicLyrics, setMusicLyrics] = useState("");
   const [duration, setDuration] = useState(60);
@@ -53,6 +59,7 @@ export default function ModelLab({ open, onClose }) {
         request("/api/models"),
       ]);
       if (dResult.status === "fulfilled") setDatasets(dResult.value.items || []);
+      try { const queue = await request("/api/youtube/queue"); setYoutubeItems(queue.items || []); } catch {}
       if (mResult.status === "fulfilled") {
         const m = mResult.value;
         setModels(m.items || []);
@@ -90,6 +97,50 @@ export default function ModelLab({ open, onClose }) {
       if (input) input.value = "";
       setNotice("Dataset MacBook'ga saqlandi.");
     } catch (e) { setError(e.message || "Dataset yuklanmadi."); }
+    finally { setBusy(false); }
+  }
+
+  async function addYoutubeLinks(e) {
+    e.preventDefault();
+    const urls = youtubeLinks.split(/\\s+/).map((x) => x.trim()).filter(Boolean);
+    if (!urls.length) { setError("YouTube linklarini kiriting."); return; }
+    if (!rightsConfirmed) { setError("Faqat foydalanish huquqingiz bor kontentni qo‘shishingizni tasdiqlang."); return; }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const data = await request("/api/youtube/queue", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ urls, rights_confirmed: true }),
+      });
+      setYoutubeItems((old) => [...data.items, ...old.filter((x) => !data.items.some((n) => n.video_id === x.video_id))]);
+      setYoutubeLinks("");
+      setNotice(data.note);
+      if (data.items[0]) setSelectedVideoId(data.items[0].video_id);
+    } catch (e) { setError(e.message || "YouTube linklari navbatga qo‘shilmadi."); }
+    finally { setBusy(false); }
+  }
+
+  async function attachYoutubeAssets(e) {
+    e.preventDefault();
+    if (!selectedVideoId || !youtubeAudio || !youtubeSubtitle) {
+      setError("Tanlangan video uchun audio va SRT/VTT/TXT subtitle faylini tanlang.");
+      return;
+    }
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const form = new FormData();
+      form.append("audio", youtubeAudio);
+      form.append("subtitle", youtubeSubtitle);
+      const data = await request("/api/youtube/items/" + encodeURIComponent(selectedVideoId) + "/assets", { method: "POST", body: form });
+      setYoutubeItems((old) => old.map((item) => item.video_id === selectedVideoId ? data.item : item));
+      setDatasets((old) => [data.dataset, ...old.filter((item) => item.id !== data.dataset.id)]);
+      setYoutubeAudio(null); setYoutubeSubtitle(null);
+      const a = document.getElementById("ql-youtube-audio");
+      const s = document.getElementById("ql-youtube-subtitle");
+      if (a) a.value = "";
+      if (s) s.value = "";
+      setNotice("Audio va subtitle juftlandi, dataset MacBook'ga saqlandi.");
+    } catch (e) { setError(e.message || "Video materiallari biriktirilmadi."); }
     finally { setBusy(false); }
   }
 
@@ -199,6 +250,25 @@ export default function ModelLab({ open, onClose }) {
           {generationError && <div className="ql-error">{generationError}</div>}
           {audioUrl && <div className="ql-audio-result"><b>Generation tayyor</b><audio controls src={audioUrl}/><a href={audioUrl} download>MP3 yuklab olish</a></div>}
         </form>
+        <section className="ql-card ql-youtube">
+          <div className="ql-card-icon">▶</div><h3>YouTube linklar navbati</h3>
+          <p>Ko‘p linkni bir martada joylang. Faqat o‘zingizga tegishli yoki audio va trening uchun yozma ruxsatingiz bor videolardan foydalaning.</p>
+          <form onSubmit={addYoutubeLinks}>
+            <label>YouTube URL’lar — har birini yangi qatordan kiriting<textarea rows={5} value={youtubeLinks} onChange={(e) => setYoutubeLinks(e.target.value)} placeholder={"https://www.youtube.com/watch?v=XXXXXXXXXXX\\nhttps://youtu.be/YYYYYYYYYYY"}/></label>
+            <label className="ql-check"><input type="checkbox" checked={rightsConfirmed} onChange={(e) => setRightsConfirmed(e.target.checked)}/> Men ushbu videolarning audiosi va matnidan dataset/training uchun foydalanish huquqiga egaman.</label>
+            <button className="ql-primary" disabled={busy || !health || !rightsConfirmed}>Linklarni navbatga qo‘shish</button>
+          </form>
+          <div className="ql-youtube-note">Muhim: YouTube URL’ning o‘zi audio/subtitle’ni qonuniy yuklab olish huquqini bermaydi. Shu sababli bu importer videoni avtomatik ko‘chirmaydi. O‘zingizga tegishli video uchun YouTube Studio/Google Takeout’dan olgan audio va subtitle fayllarini quyida biriktiring.</div>
+          <form onSubmit={attachYoutubeAssets}>
+            <label>Navbatdagi video<select value={selectedVideoId} onChange={(e) => setSelectedVideoId(e.target.value)}><option value="">Videoni tanlang</option>{youtubeItems.map((item) => <option key={item.video_id} value={item.video_id}>{item.video_id} · {item.status === "dataset_ready" ? "Tayyor" : "Fayllar kutilmoqda"}</option>)}</select></label>
+            <div className="ql-generate-options">
+              <label>Audio (MP3/WAV)<input id="ql-youtube-audio" type="file" accept=".wav,.mp3,.flac,.m4a,.ogg,audio/*" onChange={(e) => setYoutubeAudio(e.target.files?.[0] || null)}/></label>
+              <label>Subtitle (SRT/VTT/TXT)<input id="ql-youtube-subtitle" type="file" accept=".srt,.vtt,.txt,text/plain" onChange={(e) => setYoutubeSubtitle(e.target.files?.[0] || null)}/></label>
+            </div>
+            <button className="ql-primary" disabled={busy || !health || !selectedVideoId || !youtubeAudio || !youtubeSubtitle}>Audio + subtitle’ni datasetga qo‘shish</button>
+          </form>
+          <div className="ql-youtube-list">{youtubeItems.length ? youtubeItems.map((item) => <button type="button" key={item.video_id} className={selectedVideoId === item.video_id ? "ql-youtube-item selected" : "ql-youtube-item"} onClick={() => setSelectedVideoId(item.video_id)}><span>{item.video_id}</span><b>{item.status === "dataset_ready" ? "DATASET TAYYOR" : "FAYL KUTILMOQDA"}</b></button>) : <div className="ql-empty">Hali YouTube link navbati bo‘sh.</div>}</div>
+        </section>
         <div className="ql-datasets"><div className="ql-list-head"><h3>Saqlangan datasetlar</h3><span>{datasets.length} ta</span></div>
           {datasets.length ? datasets.map((item) => <div className="ql-dataset" key={item.id}><span className="ql-file">♫</span><div><b>{item.name}</b><small>{item.audio_filename} · {new Date(item.created_at).toLocaleString()}</small></div><span className="ql-saved">LOCAL</span></div>) : <div className="ql-empty">Hozircha dataset yo‘q. Birinchi audio va lyrics juftligini qo‘shing.</div>}
         </div>
