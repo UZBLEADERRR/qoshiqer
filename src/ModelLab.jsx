@@ -76,7 +76,7 @@ export default function ModelLab({ open, onClose }) {
 
   async function generateMusic(e) {
     e.preventDefault();
-    setGenerationError(""); setAudioUrl(""); setTaskStatus("submitting");
+    setGenerationError(""); setAudioUrl(""); setTaskId(""); setTaskStatus("submitting");
     try {
       const data = await request("/api/music/generate", {
         method: "POST",
