@@ -36,6 +36,14 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def allow_private_network_preflight(request, call_next):
+    response = await call_next(request)
+    if request.headers.get("access-control-request-private-network") == "true":
+        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    return response
+
+
 class GenerateRequest(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     lyrics: str = Field(min_length=1, max_length=12000)
