@@ -102,7 +102,7 @@ export default function ModelLab({ open, onClose }) {
 
   async function addYoutubeLinks(e) {
     e.preventDefault();
-    const urls = youtubeLinks.split(/\\s+/).map((x) => x.trim()).filter(Boolean);
+    const urls = youtubeLinks.split(/\s+/).map((x) => x.trim()).filter(Boolean);
     if (!urls.length) { setError("YouTube linklarini kiriting."); return; }
     if (!rightsConfirmed) { setError("Faqat foydalanish huquqingiz bor kontentni qo‘shishingizni tasdiqlang."); return; }
     setBusy(true); setError(""); setNotice("");
