@@ -1,13 +1,14 @@
 # Qoshiqer
 
-Minimal AI songwriter. The first MVP generates original song lyrics through OpenRouter. Singing voice generation is designed as a separate engine integration and is not active until a singing model/API is selected.
+Qoshiqer is an AI songwriting platform and developer API. OpenRouter is used only for LLM-based lyrics generation. Uzbek singing/audio generation will run as a separate Hugging Face-hosted model service after a singing-capable checkpoint is validated.
 
 ## Stack
 
 - React + Vite
 - Express / Node.js 20+
-- OpenRouter Chat Completions API
-- Railway deployment
+- OpenRouter Chat Completions API (lyrics only)
+- Railway + PostgreSQL
+- Hugging Face model service (singing engine; integration pending)
 
 ## Local development
 
@@ -17,25 +18,82 @@ Minimal AI songwriter. The first MVP generates original song lyrics through Open
 4. Run `npm run dev`
 5. Open the Vite URL shown in the terminal.
 
-## Railway
+## Railway deployment
 
-Deploy this repository as a Node.js service. Railway will run `npm install`, `npm run build`, then `npm start` (configure the build command as `npm run build` if Railway does not detect it automatically).
+Attach a Railway PostgreSQL database to the service. Set:
 
-Set these variables in Railway:
-
-- `OPENROUTER_API_KEY` — required
-- `OPENROUTER_MODEL` — optional; defaults to `openai/gpt-4o-mini`
+- `OPENROUTER_API_KEY` — required for lyrics
+- `OPENROUTER_MODEL` — optional, defaults to `openai/gpt-4o-mini`
+- `DATABASE_URL` — Railway PostgreSQL connection string; required for developer API keys
+- `ADMIN_API_SECRET` — long random secret used to create/list/revoke developer keys
 - `NODE_ENV=production`
-- `APP_URL` — public app URL
+- `APP_URL` — public application URL
 
-The server listens on Railway's `PORT`.
+Build command: `npm run build`
 
-## API
+Start command: `npm start`
+
+The service listens on Railway's `PORT`. API-key tables are created automatically at startup.
+
+## First-party endpoints
 
 - `GET /api/health`
 - `POST /api/generate-lyrics`
-- `POST /api/generate-song` — reserved for the future singing engine; currently returns a clear not-configured response.
 
-## Singing engine architecture
+## Public developer API
 
-Do not use ordinary TTS for singing. The future engine should expose a stable HTTP API for singing voice synthesis or voice conversion. Keep model inference separate from the web app so GPU/runtime requirements can be scaled independently. Only integrate a model after confirming its license, GPU requirements, inference API, and whether it can sing Uzbek lyrics intelligibly.
+All public API calls use a bearer key:
+
+```http
+Authorization: Bearer qsk_live_...
+```
+
+- `GET /v1/models` — list available generation capabilities
+- `POST /v1/lyrics` — generate lyrics; requires a developer API key
+- `POST /v1/songs` — reserved for singing generation; returns `501` until a singing model is deployed
+
+Example:
+
+```bash
+curl https://YOUR_DOMAIN/v1/lyrics \
+  -H "Authorization: Bearer qsk_live_YOUR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "topic": "Orzulari katta yigitning hayot kurashi",
+    "genre": "Rap",
+    "mood": "Sad",
+    "language": "Uzbek",
+    "structure": "Verse, Chorus, Verse, Bridge, Final Chorus"
+  }'
+```
+
+### Admin key management
+
+Create a key (the plaintext key is returned only once):
+
+```bash
+curl -X POST https://YOUR_DOMAIN/api/admin/keys \
+  -H "x-admin-secret: YOUR_ADMIN_API_SECRET" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"My application","monthlyLimit":1000}'
+```
+
+List keys:
+
+```bash
+curl https://YOUR_DOMAIN/api/admin/keys \
+  -H "x-admin-secret: YOUR_ADMIN_API_SECRET"
+```
+
+Revoke a key:
+
+```bash
+curl -X DELETE https://YOUR_DOMAIN/api/admin/keys/KEY_ID \
+  -H "x-admin-secret: YOUR_ADMIN_API_SECRET"
+```
+
+Only SHA-256 hashes of developer API keys are stored. Keys are shown in plaintext once at creation. Monthly request limits are enforced in PostgreSQL.
+
+## Singing engine
+
+Do not treat ordinary TTS as singing synthesis. The voice service must support singing voice synthesis or singing voice conversion and be evaluated specifically on Uzbek lyrics. Keep it as a separate service so GPU/runtime requirements can be scaled independently. Verify model license and commercial redistribution rights before production use.
