@@ -67,3 +67,5 @@ button{cursor:pointer}
 .footer{display:flex;justify-content:space-between;color:#55525d;font-size:9px;letter-spacing:1.3px;padding:28px 0 32px;margin-top:18px}
 @media(max-width:800px){.app-shell{padding:0 20px}.hero{padding:58px 0 40px}.workspace{grid-template-columns:1fr}.result-panel{min-height:490px}.hero h1{letter-spacing:-2.4px}.form-panel,.result-panel{padding:22px}}
 @media(max-width:420px){.app-shell{padding:0 14px}.topbar{height:64px}.topbar-right{font-size:8px;letter-spacing:1px}.hero h1{font-size:42px}.form-panel,.result-panel{padding:17px}.field-grid{gap:0 8px}.footer{font-size:8px}}
+
+.model-lab-trigger{border:1px solid #51456b;background:#211b2d;color:#c8b5ff;border-radius:6px;padding:7px 10px;font-size:9px;font-weight:800;letter-spacing:.7px;white-space:nowrap}.model-lab-trigger:hover{background:#30253f;border-color:#8f76cf}@media(max-width:520px){.model-lab-trigger{font-size:8px;padding:6px 7px}.topbar-right{gap:6px}}
