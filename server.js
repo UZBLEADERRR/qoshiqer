@@ -1,3 +1,4 @@
+import "dotenv/config";
 import express from "express";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,7 +114,7 @@ app.post("/api/generate-song", async (_req, res) => {
 if (process.env.NODE_ENV === "production") {
   const distPath = path.join(__dirname, "dist");
   app.use(express.static(distPath));
-  app.get("*", (_req, res) => res.sendFile(path.join(distPath, "index.html")));
+  app.get(/.*/, (_req, res) => res.sendFile(path.join(distPath, "index.html")));
 }
 
 app.listen(PORT, "0.0.0.0", () => {
