@@ -81,3 +81,39 @@ Open AI Model Lab and paste up to 500 YouTube URLs, one per line. Confirm that y
 **Important:** A YouTube URL alone does not grant permission to download its audio or captions. This implementation does not scrape or download YouTube media. For videos you own or are authorized to use, obtain the audio and subtitle files through an authorized route (for example, your own YouTube Studio/Google Takeout export), then select the queued video and attach its audio plus SRT, VTT, or TXT subtitle. The engine strips subtitle timestamps and saves the paired audio/lyrics as a local dataset item.
 
 The batch link queue and authorized asset pairing are implemented. Automatic YouTube media/caption downloading, transcription (STT), dataset tensor preprocessing, and LoRA training are not implemented by this importer.
+
+
+## 4. LoRA training and model export
+
+The Model Lab can submit a LoRA job to the ACE-Step training API and request a stop.
+Training requires a **preprocessed tensor directory** containing ACE-Step `.pt` tensor
+files. A folder containing only MP3/WAV files is not a valid training input.
+
+1. Prepare and preprocess the dataset using the ACE-Step 1.5 LoRA dataset workflow.
+2. Keep the tensor directory on the same Mac that runs ACE-Step API.
+3. In Model Lab, enter its absolute path, choose an adapter name, and start training.
+4. When the trainer has written a `.safetensors` adapter, use **ZIP eksport** in Model Lab.
+
+The export contains the adapter files and `qoshiqer_model_manifest.json`. It is an
+adapter package, **not a standalone music model**: a compatible ACE-Step 1.5 base
+checkpoint is still required for inference.
+
+Training endpoints exposed by Qoshiqer Local Engine:
+- `POST /api/training/start`
+- `GET /api/training/status`
+- `POST /api/training/stop`
+- `GET /api/training/models`
+- `GET /api/training/export/{adapter_name}`
+
+Training uses the official ACE-Step API `POST /v1/training/start`, status and stop
+routes. This integration does not yet automate ACE-Step's dataset scan, auto-label,
+tensor preprocessing, model evaluation, or adapter loading. Those steps must not be
+represented as completed until separately implemented and tested.
+
+## Hardware note
+
+The MacBook's Apple M-series MPS support is useful for some inference workloads, but
+it does not guarantee that ACE-Step LoRA preprocessing/training will fit or run
+reliably on a 16 GB unified-memory machine. Training may require a supported GPU
+worker with sufficient memory. Do not expose the local engine publicly without
+authentication and a secure tunnel.
