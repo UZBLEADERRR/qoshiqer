@@ -1,14 +1,8 @@
 # Qoshiqer Local Engine (Apple Silicon)
 
-This service runs on the user's Mac. Railway hosts the web UI only. Dataset files stay in `local_engine/data/datasets` on this computer.
+Railway hosts the web UI. Dataset files and generated music stay on the user's Mac.
 
-## Requirements
-
-- macOS on Apple Silicon (M1 or newer)
-- Python 3.11 recommended
-- Xcode Command Line Tools
-
-## Run
+## 1. Start Qoshiqer Local Engine
 
 From the repository root:
 
@@ -17,29 +11,64 @@ cd local_engine
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-pip install torch torchvision torchaudio
+pip install torch
 uvicorn main:app --host 127.0.0.1 --port 8765
 ```
 
-Open the Railway-hosted Qoshiqer UI on this same Mac, open **AI Model Lab**, and connect to:
+Keep this terminal open.
+
+## 2. Install ACE-Step 1.5 for Apple Silicon
+
+Open a second Terminal window, return to the repository root, then run:
+
+```bash
+cd local_engine
+bash setup_acestep_macos.sh
+```
+
+This clones the official ACE-Step 1.5 repository into `local_engine/vendor/ACE-Step-1.5` and installs its dependencies with `uv`. Install `uv` first if needed:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+## 3. Start the music engine
+
+```bash
+cd local_engine
+bash run_acestep_macos.sh
+```
+
+The API listens on `http://127.0.0.1:8001`. The first launch may download several GB of model weights. Keep this terminal open too.
+
+The launcher selects the MLX backend and the smaller `acestep-5Hz-lm-0.6B` language model as a conservative first test on an M1 Mac with 16 GB unified memory. This is a starting configuration, not a performance guarantee. If model initialization fails or memory pressure becomes high, stop the process and use the DiT-only / LM-disabled configuration documented by ACE-Step.
+
+Official docs:
+- https://github.com/ACE-Step/ACE-Step-1.5
+- https://github.com/ace-step/ace-step-skills/blob/main/skills/acestep-docs/api/API.md
+
+## 4. Connect the web UI
+
+Open the Railway-hosted Qoshiqer site on this same Mac, open **AI Model Lab**, and connect to:
 
 ```
 http://127.0.0.1:8765
 ```
 
-The browser accesses localhost on the computer running the browser. No public tunnel is required for this same-device workflow.
+Use **Tekshirish**. The Model Lab checks the local engine and the ACE-Step API separately. Once ACE-Step reports online, choose a model, enter a music prompt and lyrics, and start with 30–60 seconds.
 
 ## Current capabilities
 
 - Local health check and Apple MPS detection
 - Upload and persist audio + matching lyrics pairs
-- List locally stored dataset entries
-- Report model and training integration status
+- Check ACE-Step API health and list loaded models
+- Submit music generation tasks, poll status, and save generated audio locally
+- Play and download generated MP3 files from the local engine
 
 ## Not implemented yet
 
-Actual ACE-Step inference and LoRA training are deliberately not represented as working features. The current M1 16 GB machine must be benchmarked with the selected model first. This service currently stores dataset pairs only; it does not train a model or generate music yet.
+LoRA fine-tuning is not enabled. Dataset upload currently stores audio and lyrics pairs; it does not yet convert them into a validated ACE-Step training dataset or launch training. A separate trainer integration and a real M1 memory/performance test are required before enabling it.
 
 ## Data and security
 
-The service binds to `127.0.0.1` only. It is intended for use from the same Mac and should not be exposed publicly. Dataset audio and lyrics are stored locally under `local_engine/data/datasets`.
+Both local services bind to `127.0.0.1` and are intended for use from the same Mac. Do not expose either API publicly or through an unauthenticated tunnel. Dataset audio, lyrics, and generated files are stored under `local_engine/data`.
