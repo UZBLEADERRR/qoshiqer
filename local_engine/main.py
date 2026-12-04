@@ -196,15 +196,15 @@ def youtube_video_id(url: str) -> str | None:
 
 def read_subtitle_text(content: str, suffix: str) -> str:
     import re
-    text = content.replace("\\r\\n", "\\n").replace("\\r", "\\n")
+    text = content.replace("\r\n", "\n").replace("\r", "\n")
     if suffix == ".vtt":
         text = re.sub(r"^WEBVTT.*$", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^\\s*\\d+\\s*$", "", text, flags=re.MULTILINE)
-    text = re.sub(r"^\\s*(?:\\d{2}:)?\\d{2}:\\d{2}[,.]\\d{3}\\s+-->.*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*\d+\s*$", "", text, flags=re.MULTILINE)
+    text = re.sub(r"^\s*(?:\d{2}:)?\d{2}:\d{2}[,.]\d{3}\s+-->.*$", "", text, flags=re.MULTILINE)
     text = re.sub(r"<[^>]+>", "", text)
-    text = re.sub(r"\\{\\\\an\\d+\\}", "", text)
+    text = re.sub(r"\{\\an\d+\}", "", text)
     lines = [line.strip() for line in text.splitlines() if line.strip() and not line.strip().startswith(("NOTE", "STYLE", "Kind:", "Language:"))]
-    return "\\n".join(lines).strip()
+    return "\n".join(lines).strip()
 
 
 @app.get("/api/youtube/queue")
