@@ -14,7 +14,7 @@ os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
 MODEL_SIZE = os.getenv("TTS_SIZE", "edge").lower()
 if MODEL_SIZE not in {"large", "edge"}:
-    MODEL_SIZE = "large"
+    MODEL_SIZE = "edge"
 
 app = FastAPI(
     title="Qoshiqer Voice API",
