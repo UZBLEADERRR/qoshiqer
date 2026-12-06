@@ -8,7 +8,7 @@ Qoshiqer is an AI songwriting platform and developer API. OpenRouter is used onl
 - Express / Node.js 20+
 - OpenRouter Chat Completions API (lyrics only)
 - Railway + PostgreSQL
-- Hugging Face model service (singing engine; integration pending)
+- Separate FastAPI speech service: Gapiring Uzbek TTS + OvozAI Uzbek STT
 
 ## Local development
 
@@ -28,6 +28,7 @@ Attach a Railway PostgreSQL database to the service. Set:
 - `ADMIN_API_SECRET` — long random secret used to create/list/revoke developer keys
 - `NODE_ENV=production`
 - `APP_URL` — public application URL
+- `SPEECH_SERVICE_URL` — private Railway URL of the separately deployed `speech-service`
 
 Build command: `npm run build`
 
@@ -50,7 +51,8 @@ Authorization: Bearer qsk_live_...
 
 - `GET /v1/models` — list available generation capabilities
 - `POST /v1/lyrics` — generate lyrics; requires a developer API key
-- `POST /v1/songs` — reserved for singing generation; returns `501` until a singing model is deployed
+- `POST /v1/audio/speech` — Uzbek text-to-speech; requires a developer API key; returns WAV
+- `POST /v1/audio/transcriptions` — Uzbek speech-to-text; requires a developer API key; multipart WAV upload
 
 Example:
 
@@ -94,6 +96,15 @@ curl -X DELETE https://YOUR_DOMAIN/api/admin/keys/KEY_ID \
 
 Only SHA-256 hashes of developer API keys are stored. Keys are shown in plaintext once at creation. Monthly request limits are enforced in PostgreSQL.
 
-## Singing engine
+## Speech engine deployment
 
-Do not treat ordinary TTS as singing synthesis. The voice service must support singing voice synthesis or singing voice conversion and be evaluated specifically on Uzbek lyrics. Keep it as a separate service so GPU/runtime requirements can be scaled independently. Verify model license and commercial redistribution rights before production use.
+Deploy `speech-service/` as a second Railway service using its Dockerfile. Attach a persistent volume at `/data`, then set `SPEECH_SERVICE_URL` on the Node API service to the speech service's private Railway URL.
+
+- TTS: Gapiring Large v2 int8. Two speaker identities (`f1`, `m1`) plus role/manner/pace controls. The role and manner combinations are delivery styles, not extra unique speakers. Model license is CC-BY-4.0; preserve attribution.
+- STT: Ovoz STT v1 220M int8 ONNX. Apache-2.0. WAV input, up to 25 seconds per request.
+- Both model weights are downloaded lazily on first use and cached in the persistent volume.
+- If memory usage is too high, set `TTS_SIZE=edge` in the speech service. Edge is smaller and faster, but less capable than Large.
+
+The speech service and API proxy are implemented, but a public self-service developer portal, payment checkout, wallet, and per-unit billing are not yet enabled. The existing key creation endpoint is admin-only. Configure payment provider and pricing before opening paid API access to everyone.
+
+Do not confuse speech synthesis with singing synthesis: these endpoints speak text; they do not generate a sung vocal track.

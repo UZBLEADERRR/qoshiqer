@@ -185,7 +185,7 @@ app.get("/api/health", (_req, res) => {
     service: "qoshiqer-api",
     lyricsProviderConfigured: Boolean(process.env.OPENROUTER_API_KEY),
     publicApiConfigured: Boolean(pool),
-    voiceEngineConfigured: Boolean(process.env.SINGING_ENGINE_URL)
+    speechServiceConfigured: Boolean(process.env.SPEECH_SERVICE_URL)
   });
 });
 
@@ -204,9 +204,56 @@ app.get("/v1/models", (_req, res) => {
   res.json({
     data: [
       { id: "qoshiqer-lyrics", type: "lyrics", provider: "openrouter", available: Boolean(process.env.OPENROUTER_API_KEY) },
-      { id: "qoshiqer-uzbek-singing", type: "singing", provider: "huggingface", available: false, status: "model_not_selected" }
+      { id: "gapiring-large-v2", type: "text-to-speech", language: "uz", voices: ["f1", "m1"], available: Boolean(process.env.SPEECH_SERVICE_URL) },
+      { id: "ovoz-stt-v1-220m", type: "speech-to-text", language: "uz", available: Boolean(process.env.SPEECH_SERVICE_URL) }
     ]
   });
+});
+
+// Uzbek TTS: JSON input, WAV output. Model execution lives in the separate speech service.
+app.post("/v1/audio/speech", requireDatabase, requireApiKey, async (req, res) => {
+  const serviceUrl = process.env.SPEECH_SERVICE_URL;
+  if (!serviceUrl) return res.status(503).json({ error: "Speech engine is not configured. Set SPEECH_SERVICE_URL." });
+  const { input, voice = "f1", role = "assistant", manner = "warm", pace = "normal" } = req.body || {};
+  if (typeof input !== "string" || !input.trim() || input.length > 12000) {
+    return res.status(400).json({ error: "input must contain 1–12000 characters." });
+  }
+  try {
+    const form = new FormData();
+    form.set("text", input);
+    form.set("voice", voice);
+    form.set("role", role);
+    form.set("manner", manner);
+    form.set("pace", pace);
+    const upstream = await fetch(`${serviceUrl.replace(/\/$/, "")}/tts`, { method: "POST", body: form });
+    const body = Buffer.from(await upstream.arrayBuffer());
+    if (!upstream.ok) return res.status(upstream.status).json({ error: body.toString("utf8") });
+    res.set("Content-Type", upstream.headers.get("content-type") || "audio/wav");
+    res.set("Content-Disposition", 'attachment; filename="qoshiqer-speech.wav"');
+    res.send(body);
+  } catch (error) {
+    console.error("TTS proxy failed:", error);
+    res.status(502).json({ error: "Speech engine unavailable." });
+  }
+});
+
+// Uzbek STT: forwards multipart audio to the isolated speech service.
+app.post("/v1/audio/transcriptions", requireDatabase, requireApiKey, async (req, res) => {
+  const serviceUrl = process.env.SPEECH_SERVICE_URL;
+  if (!serviceUrl) return res.status(503).json({ error: "Speech engine is not configured. Set SPEECH_SERVICE_URL." });
+  try {
+    const upstream = await fetch(`${serviceUrl.replace(/\/$/, "")}/stt`, {
+      method: "POST",
+      headers: { "Content-Type": req.headers["content-type"] },
+      body: req,
+      duplex: "half"
+    });
+    const body = await upstream.text();
+    res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
+  } catch (error) {
+    console.error("STT proxy failed:", error);
+    res.status(502).json({ error: "Speech engine unavailable." });
+  }
 });
 
 app.post("/v1/lyrics", requireDatabase, requireApiKey, async (req, res) => {
