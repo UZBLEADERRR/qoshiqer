@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from platform import router as platform_router, init_platform, close_platform, authorize_api_key, record_usage
+from qoshiqer_platform import router as platform_router, init_platform, close_platform, authorize_api_key, record_usage
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
