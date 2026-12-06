@@ -1,14 +1,16 @@
 import io
 import os
 import threading
+import time
 
 import numpy as np
 import soundfile as sf
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from gapiring import Gapiring
+
+from platform import router as platform_router, init_platform, close_platform, authorize_api_key, record_usage
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
@@ -18,8 +20,8 @@ if MODEL_SIZE not in {"large", "edge"}:
 
 app = FastAPI(
     title="Qoshiqer Voice API",
-    description="Public Uzbek text-to-speech API powered by Gapiring v2.",
-    version="1.0.0",
+    description="Uzbek text-to-speech API powered by Gapiring v2, with developer keys and usage analytics.",
+    version="1.1.0",
 )
 app.add_middleware(
     CORSMiddleware,
@@ -28,9 +30,20 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.include_router(platform_router)
 
 _engine = None
 _engine_lock = threading.Lock()
+
+
+@app.on_event("startup")
+async def startup():
+    await init_platform()
+
+
+@app.on_event("shutdown")
+async def shutdown():
+    await close_platform()
 
 
 class SpeechRequest(BaseModel):
@@ -46,9 +59,7 @@ def get_engine():
     if _engine is None:
         with _engine_lock:
             if _engine is None:
-                # Gapiring downloads the public model on first initialization
-                # and caches it in the container's Hugging Face cache.
-                _engine = Gapiring(MODEL_SIZE)
+                _engine = __import__("gapiring").Gapiring(MODEL_SIZE)
     return _engine
 
 
@@ -58,6 +69,7 @@ def root():
         "name": "Qoshiqer Voice API",
         "status": "online",
         "docs": "/docs",
+        "dashboard": "/dashboard",
         "speech_endpoint": "POST /v1/audio/speech",
     }
 
@@ -70,30 +82,30 @@ def health():
         "service": "qoshiqer-voice-api",
         "model": f"gapiring-{MODEL_SIZE}-v2",
         "loaded": _engine is not None,
+        "database_configured": bool(os.getenv("DATABASE_URL")),
+        "api_key_enforcement": os.getenv("API_KEYS_ENFORCED", "false").lower() == "true",
     }
 
 
 @app.get("/v1/models")
 def models():
     return {
-        "data": [
-            {
-                "id": f"gapiring-{MODEL_SIZE}-v2",
-                "object": "model",
-                "type": "text-to-speech",
-                "language": "uz",
-                "voices": ["f1", "m1"],
-                "output_format": ["wav"],
-                "sample_rate": 24000,
-                "license": "CC-BY-4.0",
-            }
-        ]
+        "data": [{
+            "id": f"gapiring-{MODEL_SIZE}-v2",
+            "object": "model",
+            "type": "text-to-speech",
+            "language": "uz",
+            "voices": ["f1", "m1"],
+            "output_format": ["wav"],
+            "sample_rate": 24000,
+            "license": "CC-BY-4.0",
+        }]
     }
 
 
 @app.post("/v1/audio/speech")
 @app.post("/tts")
-def create_speech(payload: SpeechRequest):
+async def create_speech(payload: SpeechRequest, request: Request):
     text = payload.input.strip()
     if not text:
         raise HTTPException(status_code=400, detail="input cannot be empty")
@@ -102,13 +114,16 @@ def create_speech(payload: SpeechRequest):
     if payload.pace not in {"normal", "slow", "fast"}:
         raise HTTPException(status_code=400, detail="pace must be normal, slow or fast")
 
+    key_info = await authorize_api_key(request)
+    key_id = key_info["id"] if key_info else None
+    if key_info and key_info["daily_character_limit"]:
+        if key_info["used_characters"] + len(text) > key_info["daily_character_limit"]:
+            raise HTTPException(status_code=429, detail="Daily character limit reached.")
+
+    started = time.perf_counter()
     try:
         engine = get_engine()
-        options = {
-            "voice": payload.voice,
-            "role": payload.role,
-            "manner": payload.manner,
-        }
+        options = {"voice": payload.voice, "role": payload.role, "manner": payload.manner}
         if payload.pace != "normal":
             options["pace"] = payload.pace
 
@@ -120,8 +135,14 @@ def create_speech(payload: SpeechRequest):
             raise RuntimeError("Gapiring returned no audio")
 
         audio = np.concatenate(chunks)
+        audio_seconds = len(audio) / 24000.0
         output = io.BytesIO()
         sf.write(output, audio, 24000, format="WAV", subtype="PCM_16")
+        processing_ms = int((time.perf_counter() - started) * 1000)
+        await record_usage(
+            key_id, 200, len(text), audio_seconds, processing_ms,
+            payload.voice, f"gapiring-{MODEL_SIZE}-v2"
+        )
         return Response(
             content=output.getvalue(),
             media_type="audio/wav",
@@ -130,11 +151,18 @@ def create_speech(payload: SpeechRequest):
                 "Cache-Control": "no-store",
                 "X-Audio-Sample-Rate": "24000",
                 "X-Audio-Format": "wav",
+                "X-Audio-Duration-Seconds": f"{audio_seconds:.3f}",
+                "X-Processing-Time-Ms": str(processing_ms),
             },
         )
     except HTTPException:
         raise
     except Exception as exc:
+        processing_ms = int((time.perf_counter() - started) * 1000)
+        await record_usage(
+            key_id, 500, len(text), 0, processing_ms,
+            payload.voice, f"gapiring-{MODEL_SIZE}-v2", str(exc)
+        )
         raise HTTPException(
             status_code=500,
             detail=f"Speech generation failed: {str(exc)[:250]}",
