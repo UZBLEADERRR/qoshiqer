@@ -1,110 +1,48 @@
-# Qoshiqer
+# Qoshiqer Voice API
 
-Qoshiqer is an AI songwriting platform and developer API. OpenRouter is used only for LLM-based lyrics generation. Uzbek singing/audio generation will run as a separate Hugging Face-hosted model service after a singing-capable checkpoint is validated.
+Qoshiqer is a simple public Uzbek text-to-speech API powered by the open-source Gapiring v2 model.
 
-## Stack
+## Deploy the API
 
-- React + Vite
-- Express / Node.js 20+
-- OpenRouter Chat Completions API (lyrics only)
-- Railway + PostgreSQL
-- Separate FastAPI speech service: Gapiring Uzbek TTS + OvozAI Uzbek STT
+The standalone API lives in `speech-service/`.
 
-## Local development
+**Recommended deployment: Hugging Face Spaces (Docker)**
 
-1. Install dependencies: `npm install`
-2. Copy `.env.example` to `.env`
-3. Set `OPENROUTER_API_KEY` and optionally `OPENROUTER_MODEL`
-4. Run `npm run dev`
-5. Open the Vite URL shown in the terminal.
+1. Create a new Hugging Face Space and select Docker.
+2. Copy the contents of `speech-service/` into the Space repository root.
+3. Keep the default `TTS_SIZE=edge` for the smaller, faster model. Set `TTS_SIZE=large` only if the host has enough memory and you prefer the higher-capacity model.
+4. The service listens on port 7860.
+5. Open `/docs` on the Space URL to test the API.
 
-## Railway deployment
+No Hugging Face token, API key, database, payment integration, or user account is required to run the public model.
 
-Attach a Railway PostgreSQL database to the service. Set:
+## Main endpoint
 
-- `OPENROUTER_API_KEY` — required for lyrics
-- `OPENROUTER_MODEL` — optional, defaults to `openai/gpt-4o-mini`
-- `DATABASE_URL` — Railway PostgreSQL connection string; required for developer API keys
-- `ADMIN_API_SECRET` — long random secret used to create/list/revoke developer keys
-- `NODE_ENV=production`
-- `APP_URL` — public application URL
-- `SPEECH_SERVICE_URL` — private Railway URL of the separately deployed `speech-service`
+`POST /v1/audio/speech`
 
-Build command: `npm run build`
-
-Start command: `npm start`
-
-The service listens on Railway's `PORT`. API-key tables are created automatically at startup.
-
-## First-party endpoints
-
-- `GET /api/health`
-- `POST /api/generate-lyrics`
-
-## Public developer API
-
-All public API calls use a bearer key:
-
-```http
-Authorization: Bearer qsk_live_...
+```json
+{
+  "input": "Assalomu alaykum! Bu Qoshiqer ovoz API.",
+  "voice": "f1",
+  "role": "assistant",
+  "manner": "warm",
+  "pace": "normal"
+}
 ```
 
-- `GET /v1/models` — list available generation capabilities
-- `POST /v1/lyrics` — generate lyrics; requires a developer API key
-- `POST /v1/audio/speech` — Uzbek text-to-speech; requires a developer API key; returns WAV
-- `POST /v1/audio/transcriptions` — Uzbek speech-to-text; requires a developer API key; multipart WAV upload
+Returns WAV audio (24 kHz mono).
 
-Example:
+- `f1`: female voice
+- `m1`: male voice
+- `GET /v1/models`: available model
+- `GET /health`: health check
+- `GET /docs`: interactive Swagger documentation
 
-```bash
-curl https://YOUR_DOMAIN/v1/lyrics \
-  -H "Authorization: Bearer qsk_live_YOUR_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "topic": "Orzulari katta yigitning hayot kurashi",
-    "genre": "Rap",
-    "mood": "Sad",
-    "language": "Uzbek",
-    "structure": "Verse, Chorus, Verse, Bridge, Final Chorus"
-  }'
-```
+See [speech-service/README.md](speech-service/README.md) for full API examples and deployment details.
 
-### Admin key management
+## Model and license
 
-Create a key (the plaintext key is returned only once):
+Gapiring v2: https://huggingface.co/islomov/gapi-uz-gapiring-v2  
+License: CC-BY-4.0. Preserve model attribution in products and redistributions.
 
-```bash
-curl -X POST https://YOUR_DOMAIN/api/admin/keys \
-  -H "x-admin-secret: YOUR_ADMIN_API_SECRET" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"My application","monthlyLimit":1000}'
-```
-
-List keys:
-
-```bash
-curl https://YOUR_DOMAIN/api/admin/keys \
-  -H "x-admin-secret: YOUR_ADMIN_API_SECRET"
-```
-
-Revoke a key:
-
-```bash
-curl -X DELETE https://YOUR_DOMAIN/api/admin/keys/KEY_ID \
-  -H "x-admin-secret: YOUR_ADMIN_API_SECRET"
-```
-
-Only SHA-256 hashes of developer API keys are stored. Keys are shown in plaintext once at creation. Monthly request limits are enforced in PostgreSQL.
-
-## Speech engine deployment
-
-Deploy `speech-service/` as a second Railway service using its Dockerfile. Attach a persistent volume at `/data`, then set `SPEECH_SERVICE_URL` on the Node API service to the speech service's private Railway URL.
-
-- TTS: Gapiring Large v2 int8. Two speaker identities (`f1`, `m1`) plus role/manner/pace controls. The role and manner combinations are delivery styles, not extra unique speakers. Model license is CC-BY-4.0; preserve attribution.
-- STT: Ovoz STT v1 220M int8 ONNX. Apache-2.0. WAV input, up to 25 seconds per request.
-- Both model weights are downloaded lazily on first use and cached in the persistent volume.
-- If memory usage is too high, set `TTS_SIZE=edge` in the speech service. Edge is smaller and faster, but less capable than Large.
-
-The speech service and API proxy are implemented, but a public self-service developer portal, payment checkout, wallet, and per-unit billing are not yet enabled. The existing key creation endpoint is admin-only. Configure payment provider and pricing before opening paid API access to everyone.
-
-Do not confuse speech synthesis with singing synthesis: these endpoints speak text; they do not generate a sung vocal track.
+**Hosting note:** The model is free/open source, but public compute is not automatically unlimited or permanently free. Hugging Face Spaces may sleep or impose resource limits on free hardware.
