@@ -11,6 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsndfile1 && 
 COPY speech-service/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY speech-service/main.py ./main.py
+COPY speech-service/platform.py ./platform.py
+COPY speech-service/dashboard.html ./dashboard.html
 RUN mkdir -p /data/huggingface
 
 EXPOSE 7860
