@@ -11,6 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsndfile1 && 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY main.py .
+COPY platform.py .
+COPY dashboard.html .
 RUN mkdir -p /data/huggingface
 
 EXPOSE 7860
