@@ -4,3 +4,5 @@ gapiring>=0.2.0
 numpy>=1.26,<3
 soundfile>=0.13.1
 pydantic>=2.10
+asyncpg>=0.30.0
+itsdangerous>=2.2.0
