@@ -1,3 +1,13 @@
+---
+title: Qoshiqer Voice API
+emoji: 🗣️
+colorFrom: green
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Qoshiqer Voice API
 
 A simple public Uzbek Text-to-Speech API powered by the open-source **Gapiring v2** model from Hugging Face.
