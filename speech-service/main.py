@@ -5,12 +5,13 @@ import time
 
 import numpy as np
 import soundfile as sf
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from qoshiqer_platform import router as platform_router, init_platform, close_platform, authorize_api_key, record_usage
+from stt import get_stt_engine
 
 os.environ.setdefault("ORT_DISABLE_TELEMETRY", "1")
 
@@ -167,3 +168,36 @@ async def create_speech(payload: SpeechRequest, request: Request):
             status_code=500,
             detail=f"Speech generation failed: {str(exc)[:250]}",
         ) from exc
+
+
+@app.post("/v1/audio/transcriptions")
+@app.post("/stt")
+async def transcribe_audio(request: Request, file: UploadFile = File(...)):
+    key_info = await authorize_api_key(request)
+    key_id = key_info["id"] if key_info else None
+    started = time.perf_counter()
+    try:
+        raw = await file.read()
+        if not raw:
+            raise HTTPException(status_code=400, detail="Audio file is empty.")
+        try:
+            audio, sample_rate = sf.read(io.BytesIO(raw), dtype="float32", always_2d=False)
+        except Exception as exc:
+            raise HTTPException(status_code=415, detail="Unsupported audio. Upload a WAV file.") from exc
+        if audio.ndim == 2:
+            audio = audio.mean(axis=1)
+        if audio.ndim != 1 or len(audio) == 0:
+            raise HTTPException(status_code=400, detail="Audio must contain a valid mono or stereo signal.")
+        duration = len(audio) / float(sample_rate)
+        if duration > 25.0:
+            raise HTTPException(status_code=413, detail="Audio must be 25 seconds or shorter. Split longer audio at pauses.")
+        text = get_stt_engine().transcribe(audio, int(sample_rate))
+        processing_ms = int((time.perf_counter() - started) * 1000)
+        await record_usage(key_id, 200, len(text), duration, processing_ms, None, "ovoz-stt-v1-220m")
+        return {"text": text, "language": "uz", "duration_seconds": round(duration, 3), "model": "ovoz-stt-v1-220m", "processing_time_ms": processing_ms}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        processing_ms = int((time.perf_counter() - started) * 1000)
+        await record_usage(key_id, 500, 0, 0, processing_ms, None, "ovoz-stt-v1-220m", str(exc))
+        raise HTTPException(status_code=500, detail=f"Transcription failed: {str(exc)[:250]}") from exc
