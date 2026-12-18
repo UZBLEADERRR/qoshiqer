@@ -1,6 +1,7 @@
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
 gapiring>=0.2.0
+tokenizers>=0.21,<1
 numpy>=1.26,<3
 soundfile>=0.13.1
 pydantic>=2.10
