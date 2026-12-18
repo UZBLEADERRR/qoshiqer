@@ -116,3 +116,25 @@ The model is public and does not require a Hugging Face token. The API itself ha
 
 Powered by Gapiring v2 by Gapi: https://huggingface.co/islomov/gapi-uz-gapiring-v2  
 Model license: CC-BY-4.0. Include appropriate attribution when using the model.
+
+
+## Uzbek speech-to-text (STT)
+
+The same service also exposes **Ovoz STT v1 220M** using the CPU-friendly INT8 ONNX weights from `ali10x/ovoz-stt-v1-220m` (Apache-2.0).
+
+- Endpoint: `POST /v1/audio/transcriptions` (alias: `POST /stt`)
+- Multipart upload field: `file`
+- Supported input: WAV (mono or stereo); the service converts to mono and resamples to 16 kHz.
+- Maximum duration: 25 seconds per request. Split longer recordings at pauses.
+- Response JSON: `text`, `language`, `duration_seconds`, `model`, and `processing_time_ms`.
+- Model files download lazily from Hugging Face and are cached under `/data/ovoz-stt-v1-220m`. Attach a persistent Railway volume at `/data`.
+- CPU inference uses ONNX Runtime; set `STT_THREADS` to tune CPU threads.
+
+Example:
+
+```bash
+curl -X POST "https://YOUR-API-URL/v1/audio/transcriptions" \
+  -F "file=@sample.wav"
+```
+
+The API key behavior follows the existing `API_KEYS_ENFORCED` setting. When enforcement is enabled, send `Authorization: Bearer YOUR_API_KEY`.
