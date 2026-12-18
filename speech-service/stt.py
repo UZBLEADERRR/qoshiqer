@@ -70,6 +70,10 @@ class OvozSTT:
         return "".join(collapsed).strip()
 
 
+def is_stt_loaded():
+    return _engine is not None
+
+
 def get_stt_engine():
     global _engine
     if _engine is None:
