@@ -21,7 +21,7 @@ if MODEL_SIZE not in {"large", "edge"}:
 
 app = FastAPI(
     title="Qoshiqer Voice API",
-    description="Uzbek text-to-speech API powered by Gapiring v2, with developer keys and usage analytics.",
+    description="Uzbek TTS powered by Gapiring v2 and Uzbek STT powered by Ovoz STT v1 220M ONNX.",
     version="1.1.0",
 )
 app.add_middleware(
@@ -55,6 +55,11 @@ class SpeechRequest(BaseModel):
     pace: str = Field(default="normal")
 
 
+def get_stt_engine_loaded():
+    from stt import is_stt_loaded
+    return is_stt_loaded()
+
+
 def get_engine():
     global _engine
     if _engine is None:
@@ -72,6 +77,7 @@ def root():
         "docs": "/docs",
         "dashboard": "/dashboard",
         "speech_endpoint": "POST /v1/audio/speech",
+        "transcription_endpoint": "POST /v1/audio/transcriptions",
     }
 
 
@@ -82,7 +88,9 @@ def health():
         "ok": True,
         "service": "qoshiqer-voice-api",
         "model": f"gapiring-{MODEL_SIZE}-v2",
-        "loaded": _engine is not None,
+        "tts_loaded": _engine is not None,
+        "stt_model": "ovoz-stt-v1-220m",
+        "stt_loaded": get_stt_engine_loaded(),
         "database_configured": bool(os.getenv("DATABASE_URL")),
         "api_key_enforcement": os.getenv("API_KEYS_ENFORCED", "false").lower() == "true",
     }
@@ -91,16 +99,27 @@ def health():
 @app.get("/v1/models")
 def models():
     return {
-        "data": [{
-            "id": f"gapiring-{MODEL_SIZE}-v2",
-            "object": "model",
-            "type": "text-to-speech",
-            "language": "uz",
-            "voices": ["f1", "m1"],
-            "output_format": ["wav"],
-            "sample_rate": 24000,
-            "license": "CC-BY-4.0",
-        }]
+        "data": [
+            {
+                "id": f"gapiring-{MODEL_SIZE}-v2",
+                "object": "model",
+                "type": "text-to-speech",
+                "language": "uz",
+                "voices": ["f1", "m1"],
+                "output_format": ["wav"],
+                "sample_rate": 24000,
+                "license": "CC-BY-4.0",
+            },
+            {
+                "id": "ovoz-stt-v1-220m",
+                "object": "model",
+                "type": "speech-to-text",
+                "language": "uz",
+                "input_format": ["wav"],
+                "max_audio_seconds": 25,
+                "license": "Apache-2.0",
+            },
+        ]
     }
 
 
