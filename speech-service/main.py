@@ -103,6 +103,7 @@ def health():
         "service": "qoshiqer-voice-api",
         "model": f"gapiring-{MODEL_SIZE}-v2",
         "tts_loaded": _engine is not None,
+        "goldfinch_loaded": _goldfinch_engine is not None,
         "stt_model": "ovoz-stt-v1-220m",
         "stt_loaded": get_stt_engine_loaded(),
         "database_configured": bool(os.getenv("DATABASE_URL")),
