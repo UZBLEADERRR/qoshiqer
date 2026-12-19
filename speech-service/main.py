@@ -35,6 +35,8 @@ app.include_router(platform_router)
 
 _engine = None
 _engine_lock = threading.Lock()
+_goldfinch_engine = None
+_goldfinch_lock = threading.Lock()
 
 
 @app.on_event("startup")
@@ -53,6 +55,7 @@ class SpeechRequest(BaseModel):
     role: str = Field(default="assistant")
     manner: str = Field(default="warm")
     pace: str = Field(default="normal")
+    model: str = Field(default="gapiring", description="gapiring (Uzbek) or goldfinch (English conversational TTS)")
 
 
 def get_stt_engine_loaded():
@@ -67,6 +70,17 @@ def get_engine():
             if _engine is None:
                 _engine = __import__("gapiring").Gapiring(MODEL_SIZE)
     return _engine
+
+
+def get_goldfinch_engine():
+    """Load the lightweight English conversational TTS engine on first use."""
+    global _goldfinch_engine
+    if _goldfinch_engine is None:
+        with _goldfinch_lock:
+            if _goldfinch_engine is None:
+                from flockspeech import Goldfinch
+                _goldfinch_engine = Goldfinch()
+    return _goldfinch_engine
 
 
 @app.get("/")
@@ -119,6 +133,17 @@ def models():
                 "max_audio_seconds": 25,
                 "license": "Apache-2.0",
             },
+            {
+                "id": "goldfinch-v0.1",
+                "object": "model",
+                "type": "text-to-speech",
+                "language": "en-US",
+                "voices": ["goldfinch"],
+                "output_format": ["wav"],
+                "sample_rate": 24000,
+                "license": "Apache-2.0 weights; review GPL-3.0 phonemizer runtime dependency",
+                "features": ["conversational", "laugh", "breath", "sigh", "lipsmack", "throat-clear"],
+            },
         ]
     }
 
@@ -129,10 +154,14 @@ async def create_speech(payload: SpeechRequest, request: Request):
     text = payload.input.strip()
     if not text:
         raise HTTPException(status_code=400, detail="input cannot be empty")
-    if payload.voice not in {"f1", "m1"}:
-        raise HTTPException(status_code=400, detail="voice must be f1 or m1")
+    if payload.model not in {"gapiring", "goldfinch"}:
+        raise HTTPException(status_code=400, detail="model must be gapiring or goldfinch")
+    if payload.model == "gapiring" and payload.voice not in {"f1", "m1"}:
+        raise HTTPException(status_code=400, detail="voice must be f1 or m1 for Gapiring")
     if payload.pace not in {"normal", "slow", "fast"}:
         raise HTTPException(status_code=400, detail="pace must be normal, slow or fast")
+    if payload.model == "goldfinch" and payload.pace != "normal":
+        raise HTTPException(status_code=400, detail="Goldfinch currently uses its default speaking pace; pace must be normal.")
 
     key_info = await authorize_api_key(request)
     key_id = key_info["id"] if key_info else None
@@ -141,18 +170,28 @@ async def create_speech(payload: SpeechRequest, request: Request):
             raise HTTPException(status_code=429, detail="Daily character limit reached.")
 
     started = time.perf_counter()
+    model_id = "goldfinch-v0.1" if payload.model == "goldfinch" else f"gapiring-{MODEL_SIZE}-v2"
+    voice_id = "goldfinch" if payload.model == "goldfinch" else payload.voice
     try:
-        engine = get_engine()
-        options = {"voice": payload.voice, "role": payload.role, "manner": payload.manner}
-        if payload.pace != "normal":
-            options["pace"] = payload.pace
+        if payload.model == "goldfinch":
+            # Goldfinch is English-only and supports inline tags such as [breath] and [laugh].
+            engine = get_goldfinch_engine()
+            chunks = [
+                np.asarray(chunk, dtype=np.float32).reshape(-1)
+                for chunk in engine.stream(text)
+            ]
+        else:
+            engine = get_engine()
+            options = {"voice": payload.voice, "role": payload.role, "manner": payload.manner}
+            if payload.pace != "normal":
+                options["pace"] = payload.pace
+            chunks = [
+                np.asarray(chunk, dtype=np.float32).reshape(-1)
+                for chunk in engine.stream(text, **options)
+            ]
 
-        chunks = [
-            np.asarray(chunk, dtype=np.float32).reshape(-1)
-            for chunk in engine.stream(text, **options)
-        ]
         if not chunks:
-            raise RuntimeError("Gapiring returned no audio")
+            raise RuntimeError("TTS model returned no audio")
 
         audio = np.concatenate(chunks)
         audio_seconds = len(audio) / 24000.0
@@ -161,7 +200,7 @@ async def create_speech(payload: SpeechRequest, request: Request):
         processing_ms = int((time.perf_counter() - started) * 1000)
         await record_usage(
             key_id, 200, len(text), audio_seconds, processing_ms,
-            payload.voice, f"gapiring-{MODEL_SIZE}-v2"
+            voice_id, model_id
         )
         return Response(
             content=output.getvalue(),
@@ -173,6 +212,8 @@ async def create_speech(payload: SpeechRequest, request: Request):
                 "X-Audio-Format": "wav",
                 "X-Audio-Duration-Seconds": f"{audio_seconds:.3f}",
                 "X-Processing-Time-Ms": str(processing_ms),
+                "X-TTS-Model": model_id,
+                "X-TTS-Voice": voice_id,
             },
         )
     except HTTPException:
@@ -181,13 +222,12 @@ async def create_speech(payload: SpeechRequest, request: Request):
         processing_ms = int((time.perf_counter() - started) * 1000)
         await record_usage(
             key_id, 500, len(text), 0, processing_ms,
-            payload.voice, f"gapiring-{MODEL_SIZE}-v2", str(exc)
+            voice_id, model_id, str(exc)
         )
         raise HTTPException(
             status_code=500,
             detail=f"Speech generation failed: {str(exc)[:250]}",
         ) from exc
-
 
 @app.post("/v1/audio/transcriptions")
 @app.post("/stt")
