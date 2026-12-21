@@ -1,0 +1,10 @@
+# Downloaded by download_model.py — do not commit model weights.
+*.gguf
+*.safetensors
+config.json
+generation_config.json
+processor_config.json
+tokenizer.json
+tokenizer_config.json
+LICENSE
+*.part
