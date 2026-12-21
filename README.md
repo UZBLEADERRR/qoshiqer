@@ -70,3 +70,24 @@ The dashboard measures API requests, errors, input characters, generated audio s
 
 Model: https://huggingface.co/islomov/gapi-uz-gapiring-v2  
 License: CC-BY-4.0. Preserve model attribution.
+
+### Gradium Phonon 31M English voices
+
+`"model": "phonon"` uses Gradium Phonon 31M (Apache-2.0, `ptts` runtime, no PyTorch). It speaks English only and has
+~100 preset voices from `gradium/phonon-voices`; `GET /v1/models` lists the English ones (`voices`, and
+`voice_details` with `name`, `voice_id`, `language`, `description`). Pass a voice name as `"voice"` (empty, `f1` or
+`m1` = the default voice). Speaking rate: `"duration_delta"` from -0.5 to 0.5 (positive = slower), or `pace`
+`slow`/`fast`.
+
+```json
+{
+  "input": "Good morning. Could you tell me your full name, please?",
+  "model": "phonon",
+  "voice": "Zoey",
+  "duration_delta": 0.1
+}
+```
+
+Weights (~64 MB) and the used voices are downloaded from Hugging Face on first use and cached in `HF_HOME`
+(`/data/huggingface`). The service warms Phonon up in the background at startup (`PHONON_WARMUP=0` turns it off);
+`/health` shows `phonon_loaded` and `phonon_error`. `PHONON_MODEL` / `PHONON_QUANT` override the pinned model.

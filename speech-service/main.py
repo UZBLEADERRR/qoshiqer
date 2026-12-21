@@ -38,10 +38,24 @@ _engine_lock = threading.Lock()
 _goldfinch_engine = None
 _goldfinch_lock = threading.Lock()
 
+# Gradium Phonon 31M (English, Apache-2.0). The runtime is the `ptts` Rust wheel (no PyTorch).
+# Weights (~64 MB q8) and voice embeddings are fetched from Hugging Face on first use and cached in HF_HOME.
+PHONON_MODEL = os.getenv("PHONON_MODEL", "hf://gradium/phonon-31m-en@0a1604157a6c659480e779361a61f809451d0d49")
+PHONON_QUANT = os.getenv("PHONON_QUANT", "q8")
+_phonon_engine = None
+_phonon_lock = threading.Lock()      # load + synth: one request at a time (conditions are per engine)
+_phonon_conditions = None
+_phonon_voices = None                # catalog cache (English voices only)
+_phonon_voices_at = 0.0
+_phonon_error = None
+
 
 @app.on_event("startup")
 async def startup():
     await init_platform()
+    if os.getenv("PHONON_WARMUP", "1") != "0":
+        # Load Phonon in the background so the first English request does not wait for the download.
+        threading.Thread(target=_warm_phonon, daemon=True).start()
 
 
 @app.on_event("shutdown")
@@ -55,7 +69,8 @@ class SpeechRequest(BaseModel):
     role: str = Field(default="assistant")
     manner: str = Field(default="warm")
     pace: str = Field(default="normal")
-    model: str = Field(default="gapiring", description="gapiring (Uzbek) or goldfinch (English conversational TTS)")
+    model: str = Field(default="gapiring", description="gapiring (Uzbek), goldfinch or phonon (English TTS)")
+    duration_delta: float | None = Field(default=None, ge=-0.5, le=0.5, description="Phonon only: speaking rate, positive = slower")
 
 
 def get_stt_engine_loaded():
@@ -83,6 +98,63 @@ def get_goldfinch_engine():
     return _goldfinch_engine
 
 
+def get_phonon_engine():
+    """Load Gradium Phonon 31M on first use."""
+    global _phonon_engine, _phonon_error
+    if _phonon_engine is None:
+        with _phonon_lock:
+            if _phonon_engine is None:
+                import ptts
+                try:
+                    _phonon_engine = ptts.TTS(PHONON_MODEL, quant=PHONON_QUANT, lang="en")
+                    _phonon_error = None
+                except Exception as exc:
+                    _phonon_error = str(exc)[:300]
+                    raise
+    return _phonon_engine
+
+
+def phonon_voices():
+    """English voices of the Phonon catalog: name, voice_id, language, description (cached for 6 hours)."""
+    global _phonon_voices, _phonon_voices_at
+    if _phonon_voices is not None and time.time() - _phonon_voices_at < 6 * 3600:
+        return _phonon_voices
+    try:
+        import ptts
+        rows = ptts.catalog_voices()
+        eng = [
+            {k: (v if v is None else str(v)) for k, v in dict(r).items()}
+            for r in rows
+            if str(dict(r).get("language") or "en").lower().startswith("en")
+        ]
+        _phonon_voices = eng or [{"name": "default", "voice_id": None, "language": "en", "description": None}]
+        _phonon_voices_at = time.time()
+    except Exception:
+        if _phonon_voices is None:
+            return [{"name": "default", "voice_id": None, "language": "en", "description": None}]
+    return _phonon_voices
+
+
+def _warm_phonon():
+    try:
+        phonon_voices()
+        get_phonon_engine()
+    except Exception as exc:  # the request path retries and reports the error
+        print(f"[phonon] warmup failed: {exc}", flush=True)
+
+
+def phonon_synth(text: str, voice: str | None, delta: float | None):
+    global _phonon_conditions
+    engine = get_phonon_engine()
+    conditions = {"duration_delta": float(delta)} if delta else {}
+    with _phonon_lock:
+        if conditions != _phonon_conditions:
+            engine.set_conditions(conditions)
+            _phonon_conditions = conditions
+        audio = engine.synth(text, voice=voice or None)
+    return np.asarray(audio, dtype=np.float32).reshape(-1), int(engine.sample_rate)
+
+
 @app.get("/")
 def root():
     return {
@@ -104,6 +176,8 @@ def health():
         "model": f"gapiring-{MODEL_SIZE}-v2",
         "tts_loaded": _engine is not None,
         "goldfinch_loaded": _goldfinch_engine is not None,
+        "phonon_loaded": _phonon_engine is not None,
+        "phonon_error": _phonon_error,
         "stt_model": "ovoz-stt-v1-220m",
         "stt_loaded": get_stt_engine_loaded(),
         "database_configured": bool(os.getenv("DATABASE_URL")),
@@ -145,6 +219,18 @@ def models():
                 "license": "Apache-2.0 weights; review GPL-3.0 phonemizer runtime dependency",
                 "features": ["conversational", "laugh", "breath", "sigh", "lipsmack", "throat-clear"],
             },
+            {
+                "id": "phonon-31m-en",
+                "object": "model",
+                "type": "text-to-speech",
+                "language": "en",
+                "voices": [v["name"] for v in phonon_voices()],
+                "voice_details": phonon_voices(),
+                "output_format": ["wav"],
+                "sample_rate": 24000,
+                "license": "Apache-2.0",
+                "features": ["voices", "duration_delta"],
+            },
         ]
     }
 
@@ -155,12 +241,14 @@ async def create_speech(payload: SpeechRequest, request: Request):
     text = payload.input.strip()
     if not text:
         raise HTTPException(status_code=400, detail="input cannot be empty")
-    if payload.model not in {"gapiring", "goldfinch"}:
-        raise HTTPException(status_code=400, detail="model must be gapiring or goldfinch")
+    if payload.model not in {"gapiring", "goldfinch", "phonon"}:
+        raise HTTPException(status_code=400, detail="model must be gapiring, goldfinch or phonon")
     if payload.model == "gapiring" and payload.voice not in {"f1", "m1"}:
         raise HTTPException(status_code=400, detail="voice must be f1 or m1 for Gapiring")
     if payload.pace not in {"normal", "slow", "fast"}:
         raise HTTPException(status_code=400, detail="pace must be normal, slow or fast")
+    if payload.model == "phonon" and payload.duration_delta is None and payload.pace != "normal":
+        payload.duration_delta = 0.15 if payload.pace == "slow" else -0.15
     if payload.model == "goldfinch" and payload.pace != "normal":
         raise HTTPException(status_code=400, detail="Goldfinch currently uses its default speaking pace; pace must be normal.")
 
@@ -171,10 +259,17 @@ async def create_speech(payload: SpeechRequest, request: Request):
             raise HTTPException(status_code=429, detail="Daily character limit reached.")
 
     started = time.perf_counter()
-    model_id = "goldfinch-v0.1" if payload.model == "goldfinch" else f"gapiring-{MODEL_SIZE}-v2"
+    model_id = {"goldfinch": "goldfinch-v0.1", "phonon": "phonon-31m-en"}.get(payload.model, f"gapiring-{MODEL_SIZE}-v2")
     voice_id = "goldfinch" if payload.model == "goldfinch" else payload.voice
+    if payload.model == "phonon" and payload.voice in {"f1", "m1", ""}:
+        voice_id = "default"
+    sample_rate = 24000
     try:
-        if payload.model == "goldfinch":
+        if payload.model == "phonon":
+            # English only; unknown names are looked up in the voice catalog and downloaded once.
+            audio, sample_rate = phonon_synth(text, None if voice_id == "default" else voice_id, payload.duration_delta)
+            chunks = [audio]
+        elif payload.model == "goldfinch":
             # Goldfinch is English-only and supports inline tags such as [breath] and [laugh].
             engine = get_goldfinch_engine()
             chunks = [
@@ -195,9 +290,9 @@ async def create_speech(payload: SpeechRequest, request: Request):
             raise RuntimeError("TTS model returned no audio")
 
         audio = np.concatenate(chunks)
-        audio_seconds = len(audio) / 24000.0
+        audio_seconds = len(audio) / float(sample_rate)
         output = io.BytesIO()
-        sf.write(output, audio, 24000, format="WAV", subtype="PCM_16")
+        sf.write(output, audio, sample_rate, format="WAV", subtype="PCM_16")
         processing_ms = int((time.perf_counter() - started) * 1000)
         await record_usage(
             key_id, 200, len(text), audio_seconds, processing_ms,
@@ -209,7 +304,7 @@ async def create_speech(payload: SpeechRequest, request: Request):
             headers={
                 "Content-Disposition": 'inline; filename="qoshiqer.wav"',
                 "Cache-Control": "no-store",
-                "X-Audio-Sample-Rate": "24000",
+                "X-Audio-Sample-Rate": str(sample_rate),
                 "X-Audio-Format": "wav",
                 "X-Audio-Duration-Seconds": f"{audio_seconds:.3f}",
                 "X-Processing-Time-Ms": str(processing_ms),
